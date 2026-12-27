@@ -54,9 +54,13 @@ def http_json(url, payload=None, auth=False, attempts=8):
 def load_state():
     try:
         with open(STATE_PATH) as fh:
-            return json.load(fh)
+            state = json.load(fh)
     except Exception:
         return {"seq": 0, "picks": {}, "picked_on": ""}
+    if isinstance(state.get("picks"), list):
+        state["picks"] = {symbol: {} for symbol in state["picks"]}
+    state.setdefault("seq", 0)
+    return state
 
 
 def save_state(state):
@@ -73,10 +77,13 @@ def norm(text):
 
 def favorite_candidates(now):
     """Liquid Polymarket markets whose favorite side sits in our band."""
-    url = (GAMMA + "?closed=false&active=true&limit=200"
-           "&order=volume24hr&ascending=false")
+    markets = []
+    for offset in (0, 100, 200, 300):
+        url = (GAMMA + "?closed=false&active=true&limit=100&offset=%d"
+               "&order=volume24hr&ascending=false" % offset)
+        markets.extend(http_json(url))
     out = []
-    for m in http_json(url):
+    for m in markets:
         try:
             prices = [float(p) for p in json.loads(m["outcomePrices"])]
             outcomes = json.loads(m["outcomes"])
@@ -96,7 +103,12 @@ def favorite_candidates(now):
         out.append({"question": m.get("question", ""), "side": label,
                     "price": price, "volume": volume})
     out.sort(key=lambda c: -c["volume"])
-    return out
+    seen, unique = set(), []
+    for cand in out:
+        if cand["question"] not in seen:
+            seen.add(cand["question"])
+            unique.append(cand)
+    return unique
 
 
 def instrument_lookup(question, side):
@@ -185,6 +197,8 @@ def live_prices(picks):
 
 def rebalance(state, now):
     today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    if state.get("picks") and not state.get("picked_on"):
+        state["picked_on"] = today  # inherited basket: keep it for today
     if state.get("picked_on") != today or not state.get("picks"):
         fresh = pick_contracts(now)
         if fresh:
