@@ -99,30 +99,36 @@ def favorite_candidates(now):
     return out
 
 
-def instrument_index():
-    """Map (normalized question, side) -> predicted.gg symbol."""
-    index, cursor = {}, None
-    for _ in range(200):
-        url = API + "/v1/instruments?asset_class=prediction&resolution_status=open&limit=10"
-        if cursor:
-            url += "&cursor=" + cursor
-        page = http_json(url, auth=True, attempts=25)
-        for it in page.get("items", []):
-            if it.get("tradable") and not it.get("close_only"):
-                index[(norm(it.get("name")), it.get("outcome_side"))] = it["symbol"]
-        cursor = page.get("next_cursor")
-        if not page.get("has_more") or not cursor:
-            break
-    return index
+def instrument_lookup(question, side):
+    """Find one predicted.gg symbol by searching its question text.
+
+    The full instruments list truncates mid-stream most of the time, so
+    search per candidate instead of paging the whole catalogue.
+    """
+    import urllib.parse
+    query = urllib.parse.quote(question[:80])
+    url = (API + "/v1/instruments?asset_class=prediction"
+           "&resolution_status=open&limit=10&search=" + query)
+    try:
+        page = http_json(url, auth=True, attempts=15)
+    except Exception:
+        return None
+    for it in page.get("items", []):
+        if (it.get("tradable") and not it.get("close_only")
+                and it.get("outcome_side") == side
+                and norm(it.get("name")) == norm(question)):
+            return it["symbol"]
+    return None
 
 
 def pick_contracts(now):
-    index = instrument_index()
     picks = {}
     for cand in favorite_candidates(now):
-        symbol = index.get((norm(cand["question"]), cand["side"]))
+        symbol = instrument_lookup(cand["question"], cand["side"])
         if symbol and symbol not in picks:
-            picks[symbol] = cand["price"]
+            picks[symbol] = {"price": cand["price"],
+                             "question": cand["question"],
+                             "side": cand["side"]}
         if len(picks) >= PICKS:
             break
     return picks
@@ -155,12 +161,14 @@ def place(state, symbol, side, notional=None, qty=None):
     return result
 
 
-def live_prices(symbols):
-    """Current favorite-side price per held symbol, via a fresh gamma scan."""
-    index = instrument_index()
-    by_symbol = {v: k for k, v in index.items()}
+def live_prices(picks):
+    """Current price per picked symbol, matched on the stored question."""
+    wanted = {}
+    for symbol, meta in picks.items():
+        if isinstance(meta, dict):
+            wanted[(norm(meta.get("question")), meta.get("side"))] = symbol
     prices = {}
-    url = (GAMMA + "?closed=false&active=true&limit=500"
+    url = (GAMMA + "?closed=false&active=true&limit=200"
            "&order=volume24hr&ascending=false")
     for m in http_json(url):
         try:
@@ -169,8 +177,8 @@ def live_prices(symbols):
         except Exception:
             continue
         for side in ("yes", "no"):
-            symbol = index.get((norm(m.get("question", "")), side))
-            if symbol in symbols and side in outcomes:
+            symbol = wanted.get((norm(m.get("question", "")), side))
+            if symbol and side in outcomes:
                 prices[symbol] = prices_list[outcomes.index(side)]
     return prices
 
@@ -185,7 +193,7 @@ def rebalance(state, now):
             print("picks", today, list(fresh), flush=True)
     equity = float(account()["equity"])
     held = positions()
-    prices = live_prices(set(held) | set(state["picks"]))
+    prices = live_prices(state["picks"])
     target = equity * PER_PICK
     # Exits first: bank near-certainties, cut broken favorites.
     for symbol, pos in held.items():
