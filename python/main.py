@@ -35,11 +35,12 @@ REBALANCE_S = 3600
 
 def http_json(url, payload=None, auth=False):
     data = json.dumps(payload).encode() if payload is not None else None
-    headers = {"Content-Type": "application/json", "User-Agent": "calm-consensus/1.0"}
+    headers = {"Content-Type": "application/json", "User-Agent": "calm-consensus/1.0",
+               "Connection": "close"}
     if auth:
         headers["Authorization"] = "Bearer " + KEY
     last = None
-    for attempt in range(3):
+    for attempt in range(8):
         req = urllib.request.Request(url, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=25) as resp:
