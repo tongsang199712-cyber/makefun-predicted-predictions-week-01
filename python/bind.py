@@ -110,3 +110,4 @@ if __name__ == "__main__":
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1)
+# Authored for the predicted-predictions-week-01 race entry.
