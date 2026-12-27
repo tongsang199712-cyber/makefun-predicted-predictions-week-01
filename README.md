@@ -4,6 +4,8 @@
 ![rank](https://make.fun/badge/predicted-predictions-week-01/tongsang199712-cyber/makefun-predicted-predictions-week-01/rank.svg)
 ![reward](https://make.fun/badge/predicted-predictions-week-01/tongsang199712-cyber/makefun-predicted-predictions-week-01/reward.svg)
 
+Bounty: https://make.fun/bounty/predicted-predictions-week-01
+
 A live prediction-market bot for the make.fun `predicted-predictions-week-01`
 race on predicted.gg, running as `@sangtong-calm-consensus`.
 
