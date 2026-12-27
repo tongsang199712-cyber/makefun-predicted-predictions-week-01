@@ -38,9 +38,16 @@ def http_json(url, payload=None, auth=False):
     headers = {"Content-Type": "application/json", "User-Agent": "calm-consensus/1.0"}
     if auth:
         headers["Authorization"] = "Bearer " + KEY
-    req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        return json.load(resp)
+    last = None
+    for attempt in range(3):
+        req = urllib.request.Request(url, data=data, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                return json.load(resp)
+        except Exception as exc:
+            last = exc
+            time.sleep(2 * (attempt + 1))
+    raise last
 
 
 def load_state():
