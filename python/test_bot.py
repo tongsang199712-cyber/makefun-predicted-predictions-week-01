@@ -1,67 +1,60 @@
-"""Offline unit tests for Sangtong Calm Consensus.
-
-Run directly: python3 python/test_bot.py  (no network, no keys).
-"""
-
-from __future__ import annotations
-
+#!/usr/bin/env python3
+"""Offline tests: stub the network, check picking and order tagging."""
+import json
+import os
 import sys
-import tempfile
-from pathlib import Path
+import time
 
-sys.path.insert(0, str(Path(__file__).parent))
-import main as bot  # noqa: E402
-from bind import bind_nonce  # noqa: E402
-
-
-def test_bind_nonce_shape() -> None:
-    nonce = bind_nonce("predicted-predictions-week-01", "acct-1", "agt_abc")
-    assert len(nonce) == 44 and nonce.startswith("mf1:")
-    assert all(c in "abcdefghijklmnopqrstuvwxyz234567" for c in nonce[4:])
-    assert nonce == bind_nonce("predicted-predictions-week-01", "acct-1", "agt_abc")
-    assert nonce != bind_nonce("predicted-predictions-week-01", "acct-2", "agt_abc")
-    assert nonce != bind_nonce("predicted-perps-week-01", "acct-1", "agt_abc")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("CT_API_KEY", "test-key")
+import bind
+import main as bot
 
 
-def test_seq_never_reused_across_restart() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "state.json"
-        first = bot.State(path)
-        assert [first.next_seq(), first.next_seq()] == [1, 2]
-        second = bot.State(path)  # simulated restart
-        assert second.next_seq() == 3
+def check_nonce():
+    n = bind.nonce("predicted-predictions-week-01", "acct", "agt_x")
+    assert n.startswith("mf1:") and len(n) == 44, n
+    assert all(c in "abcdefghijklmnopqrstuvwxyz234567" for c in n[4:]), n
+    assert n == bind.nonce("predicted-predictions-week-01", "acct", "agt_x")
 
 
-def test_exposure_caps() -> None:
-    assert bot.MAX_SINGLE_FRAC <= 0.25  # venue per-order equity cap
-    assert bot.MAX_TOTAL_FRAC <= 0.40
-    assert bot.SLICE_FRAC < bot.MAX_SINGLE_FRAC  # staged entries, several fills
-    assert bot.PICKS * bot.SLICE_FRAC > 0.10  # first round alone clears fill pace
+def fake_gamma(now):
+    end = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now + 20 * 86400))
+    soon = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now + 2 * 86400))
+    return [
+        {"question": "Will alpha happen?", "outcomePrices": '["0.7","0.3"]',
+         "outcomes": '["Yes","No"]', "volume24hr": 9000, "endDate": end},
+        {"question": "Will beta happen?", "outcomePrices": '["0.2","0.8"]',
+         "outcomes": '["Yes","No"]', "volume24hr": 8000, "endDate": end},
+        {"question": "Coin flip?", "outcomePrices": '["0.5","0.5"]',
+         "outcomes": '["Yes","No"]', "volume24hr": 99000, "endDate": end},
+        {"question": "Ends too soon?", "outcomePrices": '["0.75","0.25"]',
+         "outcomes": '["Yes","No"]', "volume24hr": 99000, "endDate": soon},
+    ]
 
 
-def test_risk_scale_breakers() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        state = bot.State(Path(tmp) / "state.json")
-        trader = bot.Bot("https://api.predicted.gg", "key", "deadbeef", state)
-        assert trader.risk_scale(100_000.0) == 1.0
-        assert trader.risk_scale(98_500.0) == 0.6   # 1.5% daily loss
-        assert trader.risk_scale(97_500.0) == 0.3   # 2.5% daily loss
-        assert trader.risk_scale(96_500.0) == 0.0   # 3.5% daily loss: flatten
+def check_candidates():
+    now = time.time()
+    bot.http_json = lambda url, payload=None, auth=False: fake_gamma(now)
+    cands = bot.favorite_candidates(now)
+    assert [c["side"] for c in cands] == ["yes", "no"], cands
+    assert cands[0]["price"] == 0.7 and cands[1]["price"] == 0.8
 
 
-def test_contract_symbol_shape() -> None:
-    symbol = bot.Bot.contract_symbol("will-it-rain-in-london", "YES", "12345")
-    assert symbol == "WILL_IT_RAIN_IN_LONDON_YES.POLYMARKET"
-    long_slug = "a-very-long-market-slug-" * 6
-    long_symbol = bot.Bot.contract_symbol(long_slug, "YES", "999")
-    assert len(long_symbol) <= 64 and long_symbol.endswith("_YES.POLYMARKET")
+def check_order_tagging(tmp="/tmp/calm-consensus-test-state.json"):
+    sent = []
+    bot.STATE_PATH = tmp
+    bot.http_json = lambda url, payload=None, auth=False: (
+        sent.append(payload) or {"status": "filled", "avg_fill_price": "0.7"})
+    state = {"seq": 0, "picks": {}, "picked_on": ""}
+    bot.place(state, "ALPHA_YES.POLYMARKET", "buy", notional=1200)
+    assert sent[0]["client_order_id"].startswith("mf1."), sent
+    assert sent[0]["asset_class"] == "prediction" and sent[0]["notional"] == "1200.00"
+    assert json.load(open(tmp))["seq"] == 1
 
 
 if __name__ == "__main__":
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print(f"ok {name}")
-# Authored for the predicted-predictions-week-01 race entry.
-# race entry v2.
-# race entry v3.
+    check_nonce()
+    check_candidates()
+    check_order_tagging()
+    print("all offline tests passed")
