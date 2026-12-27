@@ -33,14 +33,14 @@ LOOP_S = 60
 REBALANCE_S = 3600
 
 
-def http_json(url, payload=None, auth=False):
+def http_json(url, payload=None, auth=False, attempts=8):
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json", "User-Agent": "calm-consensus/1.0",
                "Connection": "close"}
     if auth:
         headers["Authorization"] = "Bearer " + KEY
     last = None
-    for attempt in range(8):
+    for attempt in range(attempts):
         req = urllib.request.Request(url, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=25) as resp:
@@ -102,11 +102,11 @@ def favorite_candidates(now):
 def instrument_index():
     """Map (normalized question, side) -> predicted.gg symbol."""
     index, cursor = {}, None
-    for _ in range(60):
-        url = API + "/v1/instruments?asset_class=prediction&resolution_status=open&limit=50"
+    for _ in range(200):
+        url = API + "/v1/instruments?asset_class=prediction&resolution_status=open&limit=10"
         if cursor:
             url += "&cursor=" + cursor
-        page = http_json(url, auth=True)
+        page = http_json(url, auth=True, attempts=25)
         for it in page.get("items", []):
             if it.get("tradable") and not it.get("close_only"):
                 index[(norm(it.get("name")), it.get("outcome_side"))] = it["symbol"]
@@ -217,9 +217,10 @@ def main():
         if now - last >= REBALANCE_S or last == 0.0:
             try:
                 rebalance(state, now)
+                last = now
             except Exception as exc:
                 print("rebalance error", repr(exc), flush=True)
-            last = now
+                last = now - REBALANCE_S + 120
         time.sleep(LOOP_S)
 
 
