@@ -101,8 +101,8 @@ def favorite_candidates(now):
 def instrument_index():
     """Map (normalized question, side) -> predicted.gg symbol."""
     index, cursor = {}, None
-    for _ in range(20):
-        url = API + "/v1/instruments?asset_class=prediction&resolution_status=open&limit=200"
+    for _ in range(60):
+        url = API + "/v1/instruments?asset_class=prediction&resolution_status=open&limit=50"
         if cursor:
             url += "&cursor=" + cursor
         page = http_json(url, auth=True)
